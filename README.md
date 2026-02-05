@@ -87,6 +87,15 @@ drone-factory-digital-twin/
 
 ## Quick Start
 
+### Students Start Here (Recommended Path)
+
+1. Read [GETTING_STARTED.md](GETTING_STARTED.md) and use the Docker setup (preferred)
+2. Run the minimal demo in [examples/assembly_line_demo.py](examples/assembly_line_demo.py)
+3. Follow the Assembly Line Python Mock workflow in [GETTING_STARTED.md](GETTING_STARTED.md)
+4. Review the phase timeline in [docs/PROJECT_PHASES.md](docs/PROJECT_PHASES.md)
+5. Track progress in [STUDENT_CHECKLIST.md](STUDENT_CHECKLIST.md)
+6. Use [INDEX.md](INDEX.md) for quick navigation
+
 ### 1. Environment Setup
 ```bash
 git clone <repo-url>

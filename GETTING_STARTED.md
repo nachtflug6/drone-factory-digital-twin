@@ -50,9 +50,9 @@ Some PLC code is **graphical** (ladder logic, SFC diagrams):
 
 ## Setup Options
 
-Choose the setup method that works best for your environment:
+Choose the setup method that works best for your environment. The Docker variant is preferred for consistency across teams and machines.
 
-### Option 1: Local Development (Recommended for Starting)
+### Option 1: Local Development (Good for quick iteration)
 
 **Best for**: Individual learning, quick iteration, debugging
 
@@ -84,7 +84,7 @@ Timestep: 0.1 seconds
 
 ---
 
-### Option 2: Docker Container (Reproducible Environment)
+### Option 2: Docker Container (Preferred)
 
 **Best for**: Ensuring consistent environment across team, deployment
 
@@ -236,6 +236,335 @@ simulate_ws_conveyor()
 
 echo "Simulation complete. Check data/logs/ for output."
 ```
+
+---
+
+## Assembly Line Python Mock - Development Workflow
+
+## Quick Terminology (for non-automation students)
+
+**PLC (Programmable Logic Controller)** - An industrial computer that repeatedly executes a control program in a fixed loop.
+
+**Scan Cycle** - One loop of the controller: read inputs -> run logic -> write outputs.
+
+**I/O (Inputs/Outputs)** - Signals coming from sensors (inputs) and going to actuators (outputs).
+
+**Tag / Variable** - A named signal stored in the controller memory.
+
+**GVL (Global Variable List)** - A shared memory area where multiple parts of the PLC program read and write variables.
+
+**POU (Program Organization Unit)** - A block of logic (function, function block, or program).
+
+**SFC (Sequential Function Chart)** - A step-by-step state machine controlling a process sequence.
+
+**TON Timer** - A delay timer that turns true only after a condition has been active for some time.
+
+**HMI (Human-Machine Interface)** - Operator controls (buttons, start/stop, reset, etc.).
+
+**Sensor vs Actuator** - Sensors measure the world (pallet detected). Actuators change the world (move conveyor, lift elevator).
+
+This document describes how to translate the real PLC assembly line control program into a Python mock PLC and connect it to a simulated physical environment. The goal is not to emulate a full PLC runtime but to reproduce the logic and behavior deterministically so algorithms can be tested safely and repeatably.
+
+---
+
+## 1. Target Architecture (What We Are Building)
+
+We implement a deterministic scan-cycle controller:
+
+Each cycle:
+
+1. Read simulated inputs (sensors + HMI)
+2. Execute PLC logic (POUs, SFC steps, timers)
+3. Write actuator outputs
+4. Advance simulation time
+
+The Python system therefore consists of two main parts:
+
+> Important: We only implement the core functionality of the machine.
+> We are not recreating every industrial detail. The goal is behavioral correctness, not perfect realism.
+> If unsure: prefer simpler logic that preserves decisions over complex physics modeling.
+
+**A. Mock PLC (logic layer)**
+
+* Implements the real PLC behavior faithfully
+* Deterministic and testable
+
+**B. Simulator (physics layer)**
+
+* Simulates pallets, conveyors, elevators, sensors, RFID
+* Responds to commands from the mock PLC
+
+The PLC never directly moves objects - it only commands actuators.
+
+---
+
+## 2. Extract the Specification From the PLC Documentation
+
+Before coding anything, convert the PLC documentation into a structured specification.
+
+### Step 1 - List all I/O signals
+
+Create a table of:
+
+* Digital inputs (sensors)
+* Digital outputs (motors, pneumatics)
+* Analog inputs
+* HMI variables
+
+These become the interface between PLC and simulator.
+
+---
+
+### Step 2 - Identify Global Variables (GVLs)
+
+The PLC program relies on shared variables. These must be mirrored exactly.
+
+In Python we implement a Tag Database that contains all GVL variables grouped by module:
+
+* HMI
+* Pneumatics
+* Conveyor
+* RFID
+* Distribution stations (DS1-DS6)
+
+The rule:
+
+> Every PLC variable becomes a Python attribute.
+
+No logic should bypass the tag database.
+
+---
+
+### Step 3 - Identify State Machines (SFC Missions)
+
+The core of the PLC is sequential logic controlling pallet routing.
+
+For each Distribution Station:
+
+* Identify steps
+* Identify transitions
+* Identify actions per step
+
+We implement these as explicit state machines in Python.
+
+---
+
+### Step 4 - Identify Timers and Delays
+
+PLC timers (TON) must be replicated.
+
+Examples:
+
+* Wait before reading RFID
+* Queue delays
+* Motion delays
+
+Timers must be deterministic and tick-based.
+
+---
+
+## 3. Implement the Tag Database (GVL Emulation)
+
+Create a single object containing all variables.
+
+Guidelines:
+
+* Strongly typed
+* All reads/writes go through this object
+* Changes optionally logged for debugging
+
+This replaces PLC global memory.
+
+---
+
+## 4. Implement the Mock PLC Runtime
+
+We implement a fixed-step execution loop.
+
+Example order (must remain constant):
+
+1. Read Inputs
+2. Sensor Processing (derived values)
+3. HMI Control Logic
+4. RFID Logic
+5. Station Controllers (SFC)
+6. Write Outputs
+
+Never change execution order - PLC logic depends on it.
+
+---
+
+## 5. Implement SFC Logic as Explicit State Machines
+
+Each station controller contains:
+
+* Current step
+* Transition conditions
+* Step actions
+
+Rules:
+
+* Only transitions change step
+* Actions only run while step is active
+* Steps must be observable in logs
+
+Add debug controls:
+
+* Force init
+* Step forward
+* Block sequence
+
+---
+
+## 6. Build the Simulator (Physical World)
+
+The simulator reacts to actuator commands and produces sensor signals.
+
+Responsibilities:
+
+* Pallet movement
+* Conveyor transport
+* Elevator movement
+* Queue stop behavior
+* RFID tag presence
+
+Important principle:
+
+> The PLC never knows positions - only sensors.
+
+Start simple:
+
+* Discrete position model (zones)
+
+Later:
+
+* Continuous motion model
+* Speed and acceleration
+* Noise and faults
+
+---
+
+## 7. Connect PLC and Simulator
+
+Interface contract:
+
+PLC -> Simulator:
+
+* Motor commands
+* Directions
+* Actuator states
+
+Simulator -> PLC:
+
+* Sensors
+* RFID data
+* Analog values
+
+No direct shared state allowed.
+
+---
+
+## 8. Testing Strategy (Mandatory)
+
+### Unit Tests
+
+Test individual components:
+
+* Timers
+* Conversions
+* State transitions
+
+### Golden Sequence Tests
+
+Script expected pallet routes and verify step sequences match expected behavior.
+
+### Safety Invariants
+
+Examples:
+
+* Elevator cannot move up and down simultaneously
+* Direction cannot change while running
+* Buffer capacity limits
+
+The simulator should assert these conditions.
+
+---
+
+## 9. Observability (Debugging)
+
+Log each cycle:
+
+* Active step per station
+* Key tags
+* Output commands
+
+A simple text trace is more valuable than graphics at the start.
+
+---
+
+## 10. Increasing Realism (Later Phase Only)
+
+Do NOT over-model the system.
+
+If the controller makes the same decisions as the real machine, the model is good enough.
+We only add realism when it changes controller behavior - not for visual accuracy.
+
+After logic is verified:
+
+Add progressively:
+
+1. Motion delays
+2. Sensor jitter
+3. Missed detections
+4. Mechanical faults
+5. Multiple pallets and congestion
+
+Never add physics complexity before logic correctness.
+
+---
+
+## 11. Recommended Development Order
+
+1. Tag database
+2. PLC cycle loop
+3. Timers
+4. One station SFC
+5. Minimal simulator
+6. Full routing logic
+7. Tests
+8. Realistic simulation
+
+---
+
+## Key Philosophy
+
+We are not simulating reality first.
+We are reproducing the control logic faithfully, then building a world around it.
+
+Correct logic + simple physics beats realistic physics + wrong logic.
+
+---
+
+## Demo Template (Start Here)
+
+Run the minimal, end-to-end demo first, then use it as a template for your own system:
+
+```bash
+python examples/assembly_line_demo.py
+```
+
+This file implements the complete workflow in a tiny, readable example:
+
+- Tag database (GVL-style shared variables)
+- Deterministic scan cycle
+- Explicit state machine (SFC-like)
+- Simple simulator that turns outputs into sensors
+
+### Demo Files and What They Do
+
+- [examples/assembly_line_demo.py](examples/assembly_line_demo.py) - Minimal end-to-end workflow with buttons, a worker, and a single station
+- [examples/basic_simulation.py](examples/basic_simulation.py) - Uses the mock_up scaffold to show the project structure
+- [examples/ws_conveyor_simulation.py](examples/ws_conveyor_simulation.py) - Larger example aligned with the WS Conveyor system
 
 ---
 
